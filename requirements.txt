@@ -1,0 +1,4 @@
+ccxt
+aiogram
+ta
+scipy
