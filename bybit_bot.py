@@ -644,52 +644,31 @@ async def print_market_symbols(exchange):
 
 
 async def main():
-    exchange = ccxt.bybit({
-        "enableRateLimit": True,
-        "options": {"defaultType": "swap"}
-    })
-
+    import os
+    print("Бот на паттерны запущен и сканирует рынок...")
     try:
-        symbols = await print_market_symbols(exchange)
-        if not symbols:
-            logging.error("Нет доступных торговых пар. Завершение.")
-            return
+        await bot.send_message(chat_id=USER_CHAT_ID, text="🚀 Бот-сканер Bybit успешно запущен на сервере Render!")
+    except Exception as e:
+        print(f"Ошибка Telegram: {e}")
+    
+    # Автоматически подхватываем динамический порт, который требует Render
+    try:
+        port = int(os.environ.get("PORT", 10000))
+        server = await asyncio.start_server(lambda r, w: None, '0.0.0.0', port)
+        asyncio.create_task(server.serve_forever())
+        print(f"Фиктивный веб-сервер успешно запущен на порту {port}")
+    except Exception as e:
+        print(f"Не удалось запустить веб-сервер: {e}")
 
-        await telegram_send(
-            "🤖 <b>Аналитик Bybit запущен</b>\n"
-            "Режим: только сигналы, без выставления ордеров.\n"
-            "Таймфрейм: 1H + подтверждение 5m.\n"
-            "Пары в списке: {}.".format(len(symbols))
-        )
+    while True:
+        await scan_market()
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Сканирование завершено. Ждем 15 минут...")
+        await asyncio.sleep(900)
 
-        logging.info("Бот запущен. Для остановки нажмите Ctrl+C.")
-        while True:
-            started = time.time()
-
-            # Сначала контролируем уже открытые сигналы.
-            await monitor_trades(exchange)
-            await retry_unsent_alerts()
-
-            # Поочерёдный опрос с включённым rate limit в CCXT.
-            for symbol in symbols:
-                await scan_symbol(exchange, symbol)
-
-            await cleanup_state()
-            elapsed = time.time() - started
-            wait_seconds = max(5, SCAN_INTERVAL_SECONDS - elapsed)
-            logging.info(
-                "Цикл завершён за %.1f сек. Следующий запуск примерно через %.1f сек.",
-                elapsed, wait_seconds
-            )
-            await asyncio.sleep(wait_seconds)
-
-    finally:
-        await exchange.close()
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO)
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
-        logging.info("Остановка пользователем.")
+    except (KeyboardInterrupt, SystemExit):
+        logging.info("Бот остановлен")
 
