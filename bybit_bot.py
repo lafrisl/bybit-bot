@@ -43,12 +43,16 @@ STATE_FILE = "trading_history.json"
 LOG_FILE = "trading_bot.log"
 
 SYMBOLS = [
-    'BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT', 'XRP/USDT:USDT', 'ADA/USDT:USDT', 
-    'LINK/USDT:USDT', 'DOT/USDT:USDT', 'POL/USDT:USDT', 'UNI/USDT:USDT', 'AVAX/USDT:USDT', 
-    'LTC/USDT:USDT', 'ATOM/USDT:USDT', 'XLM/USDT:USDT', 'TRX/USDT:USDT', 'BCH/USDT:USDT', 
-    'TONCOIN/USDT:USDT', 'SUI/USDT:USDT', 'APT/USDT:USDT', 'OP/USDT:USDT', 'ARB/USDT:USDT', 
-    'NEAR/USDT:USDT', 'INJ/USDT:USDT', 'TIA/USDT:USDT', 'RENDER/USDT:USDT', 'FET/USDT:USDT', 
-    'STX/USDT:USDT', 'IMX/USDT:USDT', 'FIL/USDT:USDT', 'LDO/USDT:USDT', 'WIF/USDT:USDT'
+    "BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT",
+    "XRP/USDT:USDT", "ADA/USDT:USDT", "LINK/USDT:USDT",
+    "DOT/USDT:USDT", "MATIC/USDT:USDT", "UNI/USDT:USDT",
+    "AVAX/USDT:USDT", "LTC/USDT:USDT", "ATOM/USDT:USDT",
+    "XLM/USDT:USDT", "TRX/USDT:USDT", "BCH/USDT:USDT",
+    "TON/USDT:USDT", "SUI/USDT:USDT", "APT/USDT:USDT",
+    "OP/USDT:USDT", "ARB/USDT:USDT", "NEAR/USDT:USDT",
+    "INJ/USDT:USDT", "TIA/USDT:USDT", "RNDR/USDT:USDT",
+    "FET/USDT:USDT", "STX/USDT:USDT", "IMX/USDT:USDT",
+    "FIL/USDT:USDT", "LDO/USDT:USDT", "WIF/USDT:USDT"
 ]
 
 # ========================= ЖУРНАЛ =========================
@@ -640,31 +644,62 @@ async def print_market_symbols(exchange):
 
 
 async def main():
-    import os
-    print("Бот на паттерны запущен и сканирует рынок...")
+    exchange = ccxt.bybit({
+        "enableRateLimit": True,
+        "options": {"defaultType": "swap"}
+    })
+
     try:
-        await bot.send_message(chat_id=USER_CHAT_ID, text="🚀 Бот-сканер Bybit успешно запущен на сервере Render!")
-    except Exception as e:
-        print(f"Ошибка Telegram: {e}")
-    
-    # Автоматически подхватываем динамический порт, который требует Render
-    try:
+        # Автоматически подхватываем динамический порт для Render Free
         port = int(os.environ.get("PORT", 10000))
         server = await asyncio.start_server(lambda r, w: None, '0.0.0.0', port)
         asyncio.create_task(server.serve_forever())
-        print(f"Фиктивный веб-сервер успешно запущен на порту {port}")
+        logging.info(f"Фиктивный веб-сервер успешно запущен на порту {port}")
     except Exception as e:
-        print(f"Не удалось запустить веб-сервер: {e}")
+        logging.error(f"Не удалось запустить веб-сервер порта: {e}")
 
-    while True:
-        await scan_market()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] Сканирование завершено. Ждем 15 минут...")
-        await asyncio.sleep(900)
+    try:
+        symbols = await print_market_symbols(exchange)
+        if not symbols:
+            logging.error("Нет доступных торговых пар. Завершение.")
+            return
 
-if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO)
+        await telegram_send(
+            "🤖 <b>Аналитик Bybit запущен</b>\n"
+            "Режим: только сигналы, без выставления ордеров.\n"
+            "Таймфрейм: 1H + подтверждение 5m.\n"
+            "Пары в списке: {}.".format(len(symbols))
+        )
+
+        logging.info("Бот запущен. Для остановки нажмите Ctrl+C.")
+        while True:
+            started = time.time()
+
+            # Сначала контролируем уже открытые сигналы.
+            await monitor_trades(exchange)
+            await retry_unsent_alerts()
+
+            # Поочерёдный опрос с включённым rate limit в CCXT.
+            for symbol in symbols:
+                await scan_symbol(exchange, symbol)
+
+            await cleanup_state()
+            elapsed = time.time() - started
+            wait_seconds = max(5, SCAN_INTERVAL_SECONDS - elapsed)
+            logging.info(
+                "Цикл завершён за %.1f сек. Следующий запуск примерно через %.1f сек.",
+                elapsed, wait_seconds
+            )
+            await asyncio.sleep(wait_seconds)
+
+    finally:
+        await exchange.close()
+
+
+if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
-        logging.info("Бот остановлен")
+    except KeyboardInterrupt:
+        logging.info("Остановка пользователем.")
+
 
